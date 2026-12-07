@@ -1,4 +1,4 @@
-# HPRC Release 2: haplotype-resolved subtelomeric G4 predictions (V5)
+# HPRC Release 2: haplotype-resolved subtelomeric G4 predictions
 
 Reproducible, stage-separated **PBS / MetaCentrum** workflow for identifying candidate subtelomeric regions of human haplotype assemblies and predicting G-quadruplex-forming sequences with G4Hunter. This README describes the **V5 analysis actually completed**, not the earlier archived terminal-100-kb pilot pipelines.
 
