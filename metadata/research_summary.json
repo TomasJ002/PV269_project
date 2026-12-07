@@ -1,0 +1,26 @@
+{
+  "pipeline": "HPRC_R2_V5",
+  "status": "completed_and_aggregated",
+  "input_cohort": "HPRC Release 2 phased haplotype assemblies",
+  "reference": "CHM13v2.0",
+  "total_assemblies": 460,
+  "validation_pass": 460,
+  "assessed_arm_records": 17875,
+  "g4_regions": 3507235,
+  "assessed_arms_with_zero_g4": 0,
+  "assessed_arms_by_type": {"p": 8115, "q": 9760},
+  "mean_g4_per_assembly": 7624.423913043478,
+  "min_g4_per_assembly": 5542,
+  "max_g4_per_assembly": 8891,
+  "boundary_statuses": {"provisional": 17875},
+  "extraction_window_bp": 100000,
+  "g4hunter_window": 25,
+  "g4hunter_threshold": 1.2,
+  "coordinates": "0-based half-open",
+  "software": {"python": "3.11", "compleasm": "0.2.10", "other_versions": "capture_from_original_environment"},
+  "notes": [
+    "Computational validation PASS does not verify biological telomere boundaries.",
+    "No unaccepted chromosome arms were assigned zero G4 counts.",
+    "This is a user-provided summary of the original completed cohort; checksum-level provenance must be captured on the HPC system."
+  ]
+}

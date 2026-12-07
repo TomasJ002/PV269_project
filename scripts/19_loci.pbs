@@ -1,0 +1,14 @@
+#!/bin/bash
+#PBS -N PV269_19_LOCI
+#PBS -l select=1:ncpus=1:mem=32gb
+#PBS -l walltime=02:00:00
+#PBS -j oe
+#PBS -W umask=002
+
+set -Eeuo pipefail
+
+: "${PROJECT:?PROJECT environment variable required}"
+cd "$PROJECT"
+source "$PROJECT/.venv/bin/activate"
+
+python "$PROJECT/scripts/19_loci.py"

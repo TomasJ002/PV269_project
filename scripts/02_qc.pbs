@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+#PBS -N PV269_QC
+#PBS -l select=1:ncpus=8:mem=48gb:scratch_local=75gb
+#PBS -l walltime=20:00:00
+#PBS -j oe
+
+set -Eeuo pipefail
+set -x
+trap 'status=$?; echo "ERROR line $LINENO: $BASH_COMMAND (exit $status)" >&2' ERR
+echo "Running on: $(hostname)"
+echo "Job ID: ${PBS_JOBID:-unknown}"
+
+PROJECT="${PROJECT:-$HOME/PV269_project}"
+cd "$PROJECT"
+source .venv/bin/activate
+: "${SCRATCHDIR:?PBS scratch required}"
+
+IDX="${PBS_ARRAY_INDEX:-${SAMPLE_INDEX:-1}}"
+
+LINE=$(awk -F '\t' -v n="$IDX"     '$1==n {print;exit}' metadata/hprc_assemblies.tsv)
+
+[[ -n "$LINE" ]] || {
+    echo "ERROR: Missing assembly index $IDX"
+    exit 1
+}
+
+IFS=$'\t' read -r _ SAMPLE ASM <<< "$LINE"
+
+echo "Selected assembly: $SAMPLE"
+echo "FASTA path: $ASM"
+
+
+ASM="${ASM%$'\r'}"
+[[ -n "${ASM:-}" && -f "$ASM" ]] || exit 1
+
+DEST="$PROJECT/results/hprc_g4_steps/samples/$SAMPLE/qc"
+
+if [[ -s "$DEST/.done" ]]; then
+    echo "QC already completed: $SAMPLE"
+    exit 0
+fi
+
+[[ ! -e "$DEST" ]] || exit 1
+
+mkdir -p "$(dirname "$DEST")" "$SCRATCHDIR/qc"
+TMP="$(mktemp -d "$(dirname "$DEST")/.qc.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+if [[ "$ASM" == *.gz ]]; then
+    gzip -dc "$ASM" > "$SCRATCHDIR/qc/assembly.fa"
+else
+    cp "$ASM" "$SCRATCHDIR/qc/assembly.fa"
+fi
+
+samtools faidx "$SCRATCHDIR/qc/assembly.fa"
+
+seqkit stats -a -T "$SCRATCHDIR/qc/assembly.fa" \
+    > "$TMP/seqkit_stats.tsv"
+
+cp "$SCRATCHDIR/qc/assembly.fa.fai" "$TMP/assembly.fai"
+
+# Private writable Compleasm metadata per PBS task.
+DB_SOURCE="$PROJECT/databases/compleasm"
+DB_LOCAL="$SCRATCHDIR/qc/compleasm_db"
+
+mkdir -p "$DB_LOCAL"
+
+cp -p "$DB_SOURCE/file_versions.tsv" \
+      "$DB_LOCAL/file_versions.tsv"
+
+# Private copies of small metadata/marker files.
+for metadata in file_versions.tsv.hash \
+                file_versions.tsv.done \
+                primates_odb12.2.done \
+                eukaryota_odb12.2.done \
+                placement_files.done; do
+    if [[ -f "$DB_SOURCE/$metadata" ]]; then
+        cp -p "$DB_SOURCE/$metadata" "$DB_LOCAL/$metadata"
+    fi
+done
+
+# Reuse the existing large BUSCO datasets.
+for entry in primates_odb12.2 \
+             eukaryota_odb12.2 \
+             placement_files \
+             primates_odb12.2.2026-05-13.tar.gz \
+             eukaryota_odb12.2.2026-05-13.tar.gz; do
+    [[ -e "$DB_SOURCE/$entry" ]] || {
+        echo "Missing database component: $entry" >&2
+        exit 1
+    }
+    ln -s "$DB_SOURCE/$entry" "$DB_LOCAL/$entry"
+done
+
+compleasm run \
+    -a "$SCRATCHDIR/qc/assembly.fa" \
+    -o "$SCRATCHDIR/qc/compleasm" \
+    -l primates \
+    --odb odb12.2 \
+    -L "$DB_LOCAL" \
+    -t "${PBS_NCPUS:-8}" \
+    --miniprot_execute_path "$VIRTUAL_ENV/bin/miniprot" \
+    --hmmsearch_execute_path "$VIRTUAL_ENV/bin/hmmsearch"
+
+# Preserve only the final Compleasm summary.
+SUMMARY="$SCRATCHDIR/qc/compleasm/summary.txt"
+
+[[ -s "$SUMMARY" ]] || {
+    echo "ERROR: Compleasm summary missing" >&2
+    exit 1
+}
+
+for metric in S D F I M N; do
+    grep -q "^${metric}:" "$SUMMARY" || {
+        echo "ERROR: Missing Compleasm metric $metric" >&2
+        exit 1
+    }
+done
+
+mkdir -p "$TMP/compleasm"
+
+cp -p "$SUMMARY" "$TMP/compleasm/summary.txt"
+
+cmp -s "$SUMMARY" "$TMP/compleasm/summary.txt" || {
+    echo "ERROR: Compleasm summary copy failed" >&2
+    exit 1
+}
+
+echo "Compleasm summary saved; intermediates remain on scratch."
+
+
+# Optional QUAST, disabled by default
+if [[ "${RUN_QUAST:-0}" == 1 ]]; then
+    command -v quast.py >/dev/null
+
+    quast.py --large \
+        -t "${PBS_NCPUS:-8}" \
+        -o "$SCRATCHDIR/qc/quast" \
+        "$SCRATCHDIR/qc/assembly.fa"
+
+    cp -a "$SCRATCHDIR/qc/quast" "$TMP/quast"
+else
+    echo "QUAST skipped" > "$TMP/quast_status.txt"
+fi
+
+echo OK > "$TMP/.done"
+mv "$TMP" "$DEST"
+trap - EXIT
+
+echo "QC complete: $SAMPLE"

@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+#PBS -N PV269_ALIGN
+#PBS -l select=1:ncpus=8:mem=48gb:scratch_local=75gb
+#PBS -l walltime=18:00:00
+#PBS -j oe
+
+set -euo pipefail
+PROJECT="${PROJECT:-$HOME/PV269_project}"
+cd "$PROJECT"
+source .venv/bin/activate
+: "${SCRATCHDIR:?PBS scratch required}"
+
+IDX="${PBS_ARRAY_INDEX:-${SAMPLE_INDEX:-1}}"
+
+IFS=$'\t' read -r _ SAMPLE ASM < <(
+    awk -F '\t' -v n="$IDX" \
+    '$1==n {print;exit}' metadata/hprc_assemblies.tsv
+)
+
+ASM="${ASM%$'\r'}"
+[[ -n "${ASM:-}" && -f "$ASM" ]] || exit 1
+
+BASE="$PROJECT/results/hprc_g4_steps"
+REFIDX="$BASE/reference/chm13v2.0.asm10.mmi"
+
+[[ -s "$REFIDX" && -s chm13v2.0.fa.fai ]] || exit 1
+
+DEST="$BASE/samples/$SAMPLE/alignment"
+
+if [[ -s "$DEST/.done" ]]; then
+    echo "Alignment already complete: $SAMPLE"
+    exit 0
+fi
+
+[[ ! -e "$DEST" ]] || exit 1
+
+mkdir -p "$(dirname "$DEST")" "$SCRATCHDIR/alignment"
+TMP="$(mktemp -d "$(dirname "$DEST")/.alignment.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+if [[ "$ASM" == *.gz ]]; then
+    gzip -dc "$ASM" > "$SCRATCHDIR/alignment/assembly.fa"
+else
+    cp "$ASM" "$SCRATCHDIR/alignment/assembly.fa"
+fi
+
+cp "$REFIDX" "$SCRATCHDIR/alignment/reference.mmi"
+
+minimap2 \
+    -x asm10 \
+    --secondary=no \
+    -t "${PBS_NCPUS:-8}" \
+    "$SCRATCHDIR/alignment/reference.mmi" \
+    "$SCRATCHDIR/alignment/assembly.fa" \
+    > "$SCRATCHDIR/alignment/map.paf"
+
+[[ -s "$SCRATCHDIR/alignment/map.paf" ]] || exit 1
+
+python - "$SCRATCHDIR/alignment/map.paf" \
+    chm13v2.0.fa.fai \
+    "$TMP/reference_coverage.tsv" <<'PY03'
+import csv, sys
+from collections import defaultdict
+
+intervals = defaultdict(list)
+
+for line in open(sys.argv[1]):
+    v = line.rstrip('\n').split('\t')
+
+    if len(v) >= 12:
+        if int(v[11]) >= 20 and int(v[10]) >= 10000:
+            intervals[v[5]].append(
+                (int(v[7]), int(v[8]))
+            )
+
+with open(sys.argv[3], 'w') as f:
+    w = csv.writer(f, delimiter='\t')
+    w.writerow([
+        'chrom', 'reference_bp',
+        'covered_bp', 'coverage_pct'
+    ])
+
+    for line in open(sys.argv[2]):
+        chrom, length, *_ = line.split('\t')
+        length = int(length)
+
+        covered = 0
+        right = 0
+
+        for a, b in sorted(intervals[chrom]):
+            covered += max(0, b - max(a, right))
+            right = max(right, b)
+
+        w.writerow([
+            chrom, length, covered,
+            round(100 * covered / length, 3)
+        ])
+PY03
+
+gzip -1 -c "$SCRATCHDIR/alignment/map.paf" \
+    > "$TMP/to_chm13.paf.gz"
+
+echo OK > "$TMP/.done"
+mv "$TMP" "$DEST"
+trap - EXIT
+
+echo "Alignment complete: $SAMPLE"

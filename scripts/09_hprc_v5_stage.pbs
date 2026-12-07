@@ -1,0 +1,96 @@
+#!/bin/bash
+#PBS -N HPRC_STAGE
+#PBS -j oe
+
+set -Eeuo pipefail
+
+PROJECT="${PROJECT:-$HOME/PV269_project}"
+cd "$PROJECT"
+source .venv/bin/activate
+
+TASK="${PBS_ARRAY_INDEX:-${PBS_ARRAYID:-}}"
+[[ "$TASK" =~ ^[0-9]+$ ]] || exit 1
+
+LINE=$(sed -n "${TASK}p" metadata/hprc_v5_batch.tsv)
+[[ -n "$LINE" ]] || exit 1
+
+IFS=$'\t' read -r IDX SAMPLE ASM <<< "${LINE%$'\r'}"
+
+IDX="${IDX%$'\r'}"
+SAMPLE="${SAMPLE%$'\r'}"
+ASM="${ASM%$'\r'}"
+
+[[ "$ASM" = /* ]] || ASM="$PROJECT/$ASM"
+[[ -s "$ASM" ]] || exit 1
+
+BASE="$PROJECT/results/hprc_g4_steps/samples/$SAMPLE"
+LOG="$BASE/pipeline_v5"
+mkdir -p "$LOG"
+
+# Existing stage scripts expect the original inventory index.
+export PROJECT SAMPLE
+export ASSEMBLY="$ASM"
+export SAMPLE_INDEX="$IDX"
+export PBS_ARRAY_INDEX="$IDX"
+export PBS_ARRAYID="$IDX"
+
+case "$STAGE" in
+    qc)
+        SCRIPT="scripts/02_qc.pbs"
+        OUTPUT="$BASE/qc/.done"
+        ;;
+    alignment)
+        SCRIPT="scripts/03_align.pbs"
+        OUTPUT="$BASE/alignment/.done"
+        ;;
+    ends)
+        test -s "$BASE/qc/.done" || exit 20
+        test -s "$BASE/alignment/.done" || exit 20
+        SCRIPT="scripts/04_extract_ends_v5.pbs"
+        OUTPUT="$BASE/ends_v5/.done"
+        ;;
+    g4)
+        test -s "$BASE/ends_v5/.done" || exit 20
+        SCRIPT="scripts/05_g4hunter_v5.pbs"
+        OUTPUT="$BASE/g4_v5/.done"
+        ;;
+    validate)
+        test -s "$BASE/g4_v5/.done" || exit 20
+        OUTPUT="$BASE/validation_v5/validation_summary.json"
+        SCRIPT=""
+        ;;
+    *)
+        echo "Unknown stage: $STAGE"
+        exit 1
+        ;;
+esac
+
+if [[ "$STAGE" != validate && -s "$OUTPUT" ]]; then
+    echo "[SKIP] $SAMPLE $STAGE"
+    exit 0
+fi
+
+echo "[START] $SAMPLE $STAGE"
+
+if [[ "$STAGE" == validate ]]; then
+    export SAMPLE ASSEMBLY
+    python scripts/07_validate_v5.py \
+        > "$LOG/validate.log" 2>&1
+    python - "$OUTPUT" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+data = json.loads(Path(sys.argv[1]).read_text())
+if data["status"] != "PASS":
+    raise SystemExit("Validation did not PASS")
+PY
+else
+    bash "$SCRIPT" > "$LOG/${STAGE}.log" 2>&1
+    test -s "$OUTPUT" || {
+        echo "Missing completion marker: $OUTPUT"
+        exit 1
+    }
+fi
+
+echo "[DONE] $SAMPLE $STAGE"

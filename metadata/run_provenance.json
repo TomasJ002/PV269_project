@@ -1,0 +1,125 @@
+{
+  "assembly_count": 460,
+  "reference_filename": "chm13v2.0.fa",
+  "reference_sha256": "15a4ba1246f6021a89699bf5083da7f2bad3f79c86acd7bc1eb0ca3a13164e85",
+  "python_packages": {
+    "numpy": "2.4.6",
+    "pandas": "3.1.0",
+    "pysam": "0.24.1",
+    "g4hunterpy3": "1.0.1+2.g2761aca"
+  },
+  "cli_versions": {
+    "python": {
+      "command": "/auto/brno2/brno2/tomasjuda/PV269_project/.venv/bin/python --version",
+      "output": [
+        "Python 3.11.18"
+      ],
+      "exit_code": 0
+    },
+    "minimap2": {
+      "command": "minimap2 --version",
+      "output": [
+        "2.31-r1302"
+      ],
+      "exit_code": 0
+    },
+    "samtools": {
+      "command": "samtools --version",
+      "output": [
+        "samtools 1.25",
+        "Using htslib 1.25",
+        "Copyright (C) 2026 Genome Research Ltd."
+      ],
+      "exit_code": 0
+    },
+    "seqkit": {
+      "command": "seqkit version",
+      "output": [
+        "seqkit v2.14.0"
+      ],
+      "exit_code": 0
+    },
+    "miniprot": {
+      "command": "miniprot --version",
+      "output": [
+        "0.12-r237"
+      ],
+      "exit_code": 0
+    },
+    "hmmsearch": {
+      "command": "hmmsearch -h",
+      "output": [
+        "# hmmsearch :: search profile(s) against a sequence database",
+        "# HMMER 3.3.2 (Nov 2020); http://hmmer.org/",
+        "# Copyright (C) 2020 Howard Hughes Medical Institute."
+      ],
+      "exit_code": 0
+    },
+    "compleasm": {
+      "command": "compleasm --version",
+      "error": "Command '['compleasm', '--version']' timed out after 12 seconds"
+    }
+  },
+  "source_script_count": 55,
+  "source_scripts": [
+    "05_g4hunter_v5.pbs",
+    "03_align.pbs",
+    "extract_ends_v5.py",
+    "07_validate_v5.py",
+    "20_plot_locus_map.py",
+    "20_islands.py",
+    "20_island_blocks.py",
+    "04_extract_ends_v4.pbs",
+    "17_overview.py",
+    "18_check_coverage.py",
+    "18_align_to_chm13.pbs",
+    "18_lift_g4.py",
+    "05_g4hunter_v2.pbs",
+    "04_extract_ends.pbs",
+    "18_cohort_reference.pbs",
+    "05_g4hunter_v3.pbs",
+    "20_variability_sources.py",
+    "14_aggregate_v5.py",
+    "05_g4hunter_v4.pbs",
+    "20_plot_allele_examples.py",
+    "07_validate_v4.py",
+    "19_loci.pbs",
+    "plot_style.py",
+    "04_extract_ends_v2.pbs",
+    "19_loci.py",
+    "10_cleanup_compleasm.pbs",
+    "18_cohort_reference_1.pbs",
+    "19b_alleles.pbs",
+    "19b_alleles.py",
+    "20_plot_two_versions.py",
+    "02_qc.pbs",
+    "20_plots.pbs",
+    "08_hprc_v5_worker.pbs",
+    "00_inventory.sh",
+    "17_plot_overview.py",
+    "13_recovery_stage.pbs",
+    "20_plot_chr16p.py",
+    "06_aggregate.sh",
+    "21_chr16p_low.pbs",
+    "18_lift_g4.pbs",
+    "20_plot_extras.py",
+    "04_extract_ends_v5.pbs",
+    "install_native.sh",
+    "cleanup_compleasm.sh",
+    "20_plot_classes.py",
+    "09_hprc_v5_stage.pbs",
+    "20_plots_extra.pbs",
+    "15_final5_stage.pbs",
+    "05_g4hunter.pbs",
+    "20_plot_chromomap.py",
+    "01_reference.pbs",
+    "16_aggregate_cohort_v5.pbs",
+    "17_overview.pbs",
+    "14_aggregate_v5.pbs",
+    "04_extract_ends_v3.pbs"
+  ],
+  "manifest_paths": "redacted to PATH/TO/assemblies/{filename}",
+  "source_project_path": "PATH/TO/PV269_project",
+  "source_project_commit": null,
+  "note": "Provenance captured at export; original execution-date versions may differ."
+}

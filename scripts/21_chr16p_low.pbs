@@ -1,0 +1,103 @@
+#!/bin/bash
+#PBS -N PV269_21_16P_LOW
+#PBS -l select=1:ncpus=8:mem=32gb:scratch_local=20gb
+#PBS -l walltime=02:00:00
+#PBS -j oe
+#PBS -W umask=002
+
+# G4 of the low version of chr16p. Its sequence beyond the first
+# few kb does not align to CHM13, so steps 18-19b left it out.
+# Here the same steps run on the low-version haplotypes alone,
+# with a low-version medoid as their reference.
+
+set -Eeuo pipefail
+
+: "${PROJECT:?PROJECT environment variable required}"
+cd "$PROJECT"
+source "$PROJECT/.venv/bin/activate"
+
+OUT="$PROJECT/results/analysis/21_chr16p_low"
+
+# The low version has under 275 G4 per 100 kb on chr16p; the two
+# versions are split by an empty gap at 225-349 (step 17).
+SPLIT=275
+
+mkdir -p "$OUT/align_chm13"
+
+python - "$OUT/low_samples.txt" "$SPLIT" <<'PY'
+import sys
+
+import pandas as pd
+
+out, split = sys.argv[1], float(sys.argv[2])
+arms = pd.read_csv("results/hprc_g4_steps/cohort_v5/g4_by_arm.tsv", sep="\t")
+low = arms[
+    (arms["ref_chrom"] == "chr16")
+    & (arms["arm"] == "p")
+    & (arms["g4_per_100kb"] < split)
+]
+low["sample_id"].to_csv(out, index=False, header=False)
+print(f"Low-version haplotypes: {len(low)}")
+PY
+
+# An alignment folder holding only the CHM13 end table leaves
+# every CHM13 arm out of the steps below.
+cp "$PROJECT/results/analysis/18_align/chm13_ends.tsv" "$OUT/align_chm13/"
+
+ARMS=chr16p \
+SAMPLE_LIST="$OUT/low_samples.txt" \
+FORCE_COHORT=1 \
+OUTPUT_DIR="$OUT/align_cohort" \
+    bash "$PROJECT/scripts/18_cohort_reference.pbs"
+
+ALIGN_DIR="$OUT/align_chm13" \
+COHORT_DIR="$OUT/align_cohort" \
+OUTPUT_DIR="$OUT/lift" \
+TEST=1 \
+    python "$PROJECT/scripts/18_lift_g4.py"
+
+LIFT_DIR="$OUT/lift" \
+OUTPUT_DIR="$OUT/loci" \
+    python "$PROJECT/scripts/19_loci.py"
+
+ALIGN_DIR="$OUT/align_chm13" \
+COHORT_DIR="$OUT/align_cohort" \
+LOCI_DIR="$OUT/loci" \
+OUTPUT_DIR="$OUT/alleles" \
+ARMS=chr16p \
+    python "$PROJECT/scripts/19b_alleles.py"
+
+# The two versions side by side, on loci that are single G4.
+python - "$OUT" <<'PY'
+import sys
+
+import pandas as pd
+
+out = sys.argv[1]
+low = pd.read_csv(f"{out}/alleles/locus_variants.tsv", sep="\t", index_col=0)
+high = pd.read_csv("results/analysis/19b_alleles/locus_variants.tsv",
+                   sep="\t", index_col=0)
+high = high[high["arm_id"] == "chr16p"]
+
+rows = []
+for name, v in (("high (CHM13)", high), ("low (medoid)", low)):
+    plain = v[~v["in_array"] & ~v["repeat_unit"]]
+    share = plain["class"].value_counts(normalize=True)
+    rows.append({
+        "version": name,
+        "haplotypes_median": int(v["n_seq"].median()),
+        "loci": len(plain),
+        "conserved": round(share.get("conserved", 0), 3),
+        "variable": round(share.get("variable", 0), 3),
+        "rare": round(share.get("rare", 0), 3),
+        "one_common_allele": round((plain["n_common"] <= 1).mean(), 3),
+        "repeat_units": int(v["repeat_unit"].sum()),
+    })
+
+table = pd.DataFrame(rows).set_index("version")
+table.to_csv(f"{out}/versions_compared.tsv", sep="\t")
+print("\nchr16p, the two versions:")
+print(table.to_string())
+PY
+
+echo "Done: $OUT"

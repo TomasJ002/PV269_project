@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+#PBS -N PV269_REF
+#PBS -l select=1:ncpus=8:mem=48gb:scratch_local=40gb
+#PBS -l walltime=06:00:00
+#PBS -j oe
+
+set -euo pipefail
+PROJECT="${PROJECT:-$HOME/PV269_project}"
+cd "$PROJECT"
+source .venv/bin/activate
+: "${SCRATCHDIR:?PBS scratch required}"
+
+REF="$PROJECT/chm13v2.0.fa"
+IDX="$PROJECT/results/hprc_g4_steps/reference/chm13v2.0.asm10.mmi"
+DB="$PROJECT/databases/compleasm"
+
+[[ -s "$REF" ]] || exit 1
+mkdir -p "$(dirname "$IDX")" "$DB"
+
+if [[ ! -s "$REF.fai" ]]; then
+    samtools faidx "$REF"
+fi
+
+if [[ ! -s "$IDX" ]]; then
+    minimap2 -x asm10 -I 8G \
+        -t "${PBS_NCPUS:-8}" \
+        -d "$SCRATCHDIR/chm13.mmi" "$REF"
+
+    cp "$SCRATCHDIR/chm13.mmi" "$IDX.$$.partial"
+    mv "$IDX.$$.partial" "$IDX"
+fi
+
+if [[ "${DOWNLOAD_COMPLEASM_DB:-1}" == 1 ]]; then
+    if [[ ! -d "$DB/primates_odb12.2" ]]; then
+        compleasm download primates \
+            --odb odb12.2 -L "$DB"
+    fi
+fi
+
+echo "Reference preparation complete"

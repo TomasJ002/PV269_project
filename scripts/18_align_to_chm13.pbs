@@ -1,0 +1,106 @@
+#!/bin/bash
+#PBS -N PV269_18_ALIGN
+#PBS -l select=1:ncpus=8:mem=16gb:scratch_local=20gb
+#PBS -l walltime=02:00:00
+#PBS -j oe
+#PBS -W umask=002
+
+set -Eeuo pipefail
+
+: "${PROJECT:?PROJECT environment variable required}"
+: "${SCRATCHDIR:?PBS scratch required}"
+cd "$PROJECT"
+source "$PROJECT/.venv/bin/activate"
+trap 'clean_scratch' EXIT
+
+SAMPLES="$PROJECT/results/hprc_g4_steps/samples"
+MANIFEST="$PROJECT/metadata/hprc_v5_batch.tsv"
+REF="$PROJECT/chm13v2.0.fa"
+OUTPUT="${OUTPUT_DIR:-$PROJECT/results/analysis/18_align}"
+
+# Longer than the 100 kb windows, to leave room for indels,
+# telomere length and CHM13-specific sequence near the end.
+END_BP="${END_BP:-200000}"
+
+# Test runs: MAX_SAMPLES=10 and ARMS=chr2p:chr16p.
+MAX_SAMPLES="${MAX_SAMPLES:-0}"
+ARMS="${ARMS:-}"
+ARMS="${ARMS//:/ }"
+
+if [[ -z "$ARMS" ]]; then
+    for c in $(seq 1 22) X; do
+        ARMS+="chr${c}p chr${c}q "
+    done
+fi
+
+if [[ "$MAX_SAMPLES" -gt 0 && -z "${OUTPUT_DIR:-}" ]]; then
+    OUTPUT="$OUTPUT/test"
+fi
+
+W="$SCRATCHDIR"
+mkdir -p "$OUTPUT" "$W/targets" "$W/queries" "$W/paf"
+
+echo "CHM13 end length: $END_BP bp"
+echo "Output: $OUTPUT"
+
+# One CHM13 end per arm, renamed to the arm, with its offset
+# so that lifted positions can be put back on the chromosome.
+echo -e "arm_id\tchrom\toffset_0based" > "$W/chm13_ends.tsv"
+
+for arm in $ARMS; do
+    chrom="${arm%?}"
+    side="${arm: -1}"
+    len=$(awk -v c="$chrom" '$1 == c {print $2}' "$REF.fai")
+
+    if [[ "$side" == p ]]; then
+        start=1
+    else
+        start=$((len - END_BP + 1))
+    fi
+    end=$((start + END_BP - 1))
+
+    samtools faidx "$REF" "$chrom:$start-$end" \
+        | sed "1s/.*/>$arm/" > "$W/targets/$arm.fa"
+    echo -e "$arm\t$chrom\t$((start - 1))" >> "$W/chm13_ends.tsv"
+done
+
+# Windows of all samples, split into one FASTA per arm.
+# Headers look like <sample>__chr16_p.
+awk -F '\t' -v m="$MAX_SAMPLES" 'm == 0 || NR <= m {print $2}' "$MANIFEST" \
+    | while read -r sample; do
+        cat "$SAMPLES/$sample/ends_v5/subtelomeric_100kb.fa"
+    done \
+    | awk -v dir="$W/queries" '
+        /^>/ {
+            n = split($0, a, "__")
+            arm = a[n]
+            sub("_", "", arm)
+            out = dir "/" arm ".fa"
+        }
+        { print > out }
+    '
+
+# Each arm is aligned only to its own CHM13 end, so similar
+# subtelomeres of other arms cannot attract the windows.
+for arm in $ARMS; do
+    q="$W/queries/$arm.fa"
+
+    if [[ ! -s "$q" ]]; then
+        echo "No windows for $arm"
+        continue
+    fi
+
+    minimap2 -x asm20 -c --cs --secondary=no \
+        -t "${PBS_NCPUS:-8}" \
+        "$W/targets/$arm.fa" "$q" 2> /dev/null \
+        | gzip > "$W/paf/$arm.paf.gz"
+
+    n_win=$(grep -c '>' "$q")
+    n_aln=$(zcat "$W/paf/$arm.paf.gz" | wc -l)
+    echo "$arm: $n_win windows, $n_aln alignments"
+done
+
+cp "$W/chm13_ends.tsv" "$OUTPUT/"
+cp "$W"/paf/*.paf.gz "$OUTPUT/"
+
+echo "Done: $OUTPUT"

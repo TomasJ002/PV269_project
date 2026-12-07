@@ -1,0 +1,203 @@
+#!/bin/bash
+#PBS -N PV269_18_COHORT
+#PBS -l select=1:ncpus=8:mem=32gb:scratch_local=20gb
+#PBS -l walltime=04:00:00
+#PBS -j oe
+#PBS -W umask=002
+
+set -Eeuo pipefail
+
+: "${PROJECT:?PROJECT environment variable required}"
+: "${SCRATCHDIR:?PBS scratch required}"
+cd "$PROJECT"
+source "$PROJECT/.venv/bin/activate"
+trap 'clean_scratch' EXIT
+
+SAMPLES="$PROJECT/results/hprc_g4_steps/samples"
+MANIFEST="$PROJECT/metadata/hprc_v5_batch.tsv"
+REMNANT="$PROJECT/results/analysis/18_align/telomere_remnant.tsv"
+CHM13_ALIGN="$PROJECT/results/analysis/18_align"
+OUTPUT="${OUTPUT_DIR:-$PROJECT/results/analysis/18_align_cohort}"
+
+# Arms where most windows do not align to the CHM13 end.
+ARMS="${ARMS:-chr6p:chr8p:chr9q:chr11p:chr16p:chr16q:chr19p}"
+ARMS="${ARMS//:/ }"
+
+# The medoid's 100 kb window is too short a target: other
+# windows are shifted against it, so it is extended inward.
+EXT_BP="${EXT_BP:-300000}"
+
+# A cohort reference must beat CHM13 by this much coverage.
+MIN_GAIN="${MIN_GAIN:-0.02}"
+
+# A subset of haplotypes, one sample ID per line, and whether
+# the cohort reference is used whatever its coverage; both serve
+# a reference for one version of an arm (21_chr16p_low.pbs).
+SAMPLE_LIST="${SAMPLE_LIST:-}"
+FORCE_COHORT="${FORCE_COHORT:-0}"
+
+W="$SCRATCHDIR"
+mkdir -p "$OUTPUT" "$W/targets" "$W/queries" "$W/paf"
+rm -f "$OUTPUT"/*.paf.gz "$OUTPUT"/reference*.tsv
+
+if [[ -n "$SAMPLE_LIST" ]]; then
+    cat "$SAMPLE_LIST"
+else
+    awk -F '\t' '{print $2}' "$MANIFEST"
+fi \
+    | while read -r sample; do
+        cat "$SAMPLES/$sample/ends_v5/subtelomeric_100kb.fa"
+    done \
+    | awk -v dir="$W/queries" '
+        /^>/ {
+            n = split($0, a, "__")
+            arm = a[n]
+            sub("_", "", arm)
+            out = dir "/" arm ".fa"
+        }
+        { print > out }
+    '
+
+# Mean share of each window covered by plus-strand alignments;
+# windows with no alignment count as zero.
+cat > "$W/cover.py" <<'PY'
+import gzip
+import sys
+from collections import defaultdict
+
+paf, queries = sys.argv[1], sys.argv[2]
+WINDOW = 100_000
+
+# Only the windows in the query FASTA count, so that an alignment
+# file holding more haplotypes gives the same measure.
+with open(queries) as f:
+    names = {line[1:].strip() for line in f if line.startswith(">")}
+
+cover = defaultdict(int)
+with gzip.open(paf, "rt") as f:
+    for line in f:
+        x = line.split("\t", 6)
+        if x[4] == "+" and x[0] in names:
+            cover[x[0]] += int(x[3]) - int(x[2])
+
+print(f"{sum(min(c, WINDOW) for c in cover.values()) / (WINDOW * len(names)):.3f}")
+PY
+
+# The medoid is the window that the other windows cover best;
+# windows with telomeric repeat left inside are not considered.
+cat > "$W/medoid.py" <<'PY'
+import sys
+from collections import defaultdict
+
+arm, paf, remnant = sys.argv[1:4]
+WINDOW = 100_000
+
+skip = set()
+with open(remnant) as f:
+    next(f)
+    for line in f:
+        sample, arm_id, _, _, flag = line.rstrip("\n").split("\t")
+        if arm_id == arm and flag == "True":
+            skip.add(f"{sample}__{arm[:-1]}_{arm[-1]}")
+
+pair = defaultdict(int)
+with open(paf) as f:
+    for line in f:
+        x = line.split("\t", 11)
+        if x[0] != x[5]:
+            pair[(x[0], x[5])] += int(x[3]) - int(x[2])
+
+score = defaultdict(int)
+for (a, b), n in pair.items():
+    n = min(n, WINDOW)
+    score[a] += n
+    score[b] += n
+
+best_score, best = max(
+    (s, w) for w, s in score.items() if w not in skip
+)
+print(f"{best}\t{best_score / (WINDOW * (len(score) - 1)):.3f}")
+PY
+
+echo -e "arm_id\treference_window\tmedoid_score\tcover_chm13\tcover_cohort\tchosen" \
+    > "$W/reference_all.tsv"
+
+for arm in $ARMS; do
+    q="$W/queries/$arm.fa"
+
+    if [[ ! -s "$q" ]]; then
+        echo "No windows for $arm"
+        continue
+    fi
+
+    n_win=$(grep -c '>' "$q")
+
+    # All against all; -X skips self hits and keeps one
+    # direction of each pair.
+    minimap2 -x asm20 -X -t "${PBS_NCPUS:-8}" "$q" "$q" \
+        2> /dev/null > "$W/ava_$arm.paf"
+
+    read -r medoid medoid_score < <(
+        python "$W/medoid.py" "$arm" "$W/ava_$arm.paf" "$REMNANT"
+    )
+    sample="${medoid%%__*}"
+
+    # Window coordinates on the medoid's contig; the window is in
+    # CHM13 orientation, so a minus contig is reverse complemented.
+    read -r contig qs qe strand < <(
+        awk -F '\t' -v id="$medoid" \
+            '$1 == id {print $5, $6, $7, $8}' \
+            "$SAMPLES/$sample/ends_v5/extraction_coordinates.tsv"
+    )
+    assembly=$(awk -F '\t' -v s="$sample" '$2 == s {print $3}' "$MANIFEST")
+    contig_len=$(awk -v c="$contig" '$1 == c {print $2}' "$assembly.fai")
+
+    # Extend away from the telomere: p windows start at it and
+    # q windows end at it, in CHM13 orientation.
+    side="${arm: -1}"
+    if [[ "$side$strand" == "p+" || "$side$strand" == "q-" ]]; then
+        a=$qs
+        b=$((qs + EXT_BP))
+        (( b > contig_len )) && b=$contig_len
+    else
+        b=$qe
+        a=$((qe - EXT_BP))
+        (( a < 0 )) && a=0
+    fi
+
+    rc=()
+    [[ "$strand" == "-" ]] && rc=(-i)
+
+    samtools faidx "${rc[@]}" "$assembly" "$contig:$((a + 1))-$b" \
+        | sed "1s/.*/>$arm/" > "$W/targets/$arm.fa"
+
+    minimap2 -x asm20 -c --cs --secondary=no \
+        -t "${PBS_NCPUS:-8}" \
+        "$W/targets/$arm.fa" "$q" 2> /dev/null \
+        | gzip > "$W/paf/$arm.paf.gz"
+
+    cover_cohort=$(python "$W/cover.py" "$W/paf/$arm.paf.gz" "$q")
+    cover_chm13=$(python "$W/cover.py" "$CHM13_ALIGN/$arm.paf.gz" "$q")
+
+    chosen=$(awk -v c="$cover_cohort" -v h="$cover_chm13" -v g="$MIN_GAIN" \
+        -v f="$FORCE_COHORT" \
+        'BEGIN {print (f == 1 || c > h + g) ? "cohort" : "CHM13"}')
+
+    echo -e "$arm\t$medoid\t$medoid_score\t$cover_chm13\t$cover_cohort\t$chosen" \
+        >> "$W/reference_all.tsv"
+    echo "$arm: medoid $sample ($((b - a)) bp), cover CHM13 $cover_chm13, cover cohort $cover_cohort -> $chosen"
+
+    if [[ "$chosen" == cohort ]]; then
+        cp "$W/paf/$arm.paf.gz" "$OUTPUT/"
+    fi
+done
+
+# Only arms where the cohort reference wins are passed on.
+awk -F '\t' 'NR == 1 || $6 == "cohort" {print $1 "\t" $2 "\t" $3 "\t" $5}' \
+    "$W/reference_all.tsv" \
+    | sed '1s/.*/arm_id\treference_window\tmean_cover_by_others\tcover/' \
+    > "$OUTPUT/reference.tsv"
+
+cp "$W/reference_all.tsv" "$OUTPUT/"
+
+echo "Done: $OUTPUT"

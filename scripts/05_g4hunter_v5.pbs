@@ -1,0 +1,210 @@
+#!/bin/bash
+#PBS -N PV269_G4_V5
+#PBS -l select=1:ncpus=2:mem=8gb:scratch_local=5gb
+#PBS -l walltime=04:00:00
+#PBS -j oe
+
+set -Eeuo pipefail
+PROJECT="${PROJECT:-$HOME/PV269_project}"
+cd "$PROJECT"
+source .venv/bin/activate
+
+IDX="${PBS_ARRAY_INDEX:-${SAMPLE_INDEX:-2}}"
+
+LINE=$(awk -F '\t' -v n="$IDX" \
+    '$1==n {print;exit}' metadata/hprc_assemblies.tsv)
+
+[[ -n "$LINE" ]] || exit 1
+IFS=$'\t' read -r _ SAMPLE ASM <<< "${LINE%$'\r'}"
+
+BASE="$PROJECT/results/hprc_g4_steps/samples/$SAMPLE"
+INPUT="$BASE/ends_v5"
+DEST="$BASE/g4_v5"
+
+[[ -s "$INPUT/.done" ]] || exit 1
+[[ ! -e "$DEST" ]] || {
+    echo "$DEST exists; not overwriting"
+    exit 1
+}
+
+TMP=$(mktemp -d "$BASE/.g4_v2.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT
+
+python - "$INPUT" "$TMP" <<'PY'
+import csv
+import json
+import os
+import sys
+from pathlib import Path
+
+from g4hunterpy3.core import scan_sequence
+
+src, dst = map(Path, sys.argv[1:])
+
+WINDOW = int(os.getenv("G4_WINDOW", "25"))
+THRESHOLD = float(os.getenv("G4_THRESHOLD", "1.2"))
+
+with (src/"extraction_coordinates.tsv").open() as f:
+    metadata = {
+        r["fasta_id"]: r
+        for r in csv.DictReader(f, delimiter="\t")
+    }
+
+
+def fasta_records(path):
+    name = None
+    seq = []
+
+    for line in open(path):
+        line = line.strip()
+
+        if line.startswith(">"):
+            if name:
+                yield name, "".join(seq)
+            name = line[1:].split()[0]
+            seq = []
+        else:
+            seq.append(line)
+
+    if name:
+        yield name, "".join(seq)
+
+
+region_fields = [
+    "sample_id", "fasta_id", "ref_chrom", "arm",
+    "query_contig",
+    "assembly_start_0based",
+    "assembly_end_exclusive",
+    "subtel_start_0based",
+    "subtel_end_exclusive",
+    "strand_on_assembly",
+    "g4_score", "n_windows",
+    "sequence", "boundary_status"
+]
+
+arm_fields = [
+    "sample_id", "ref_chrom", "arm",
+    "length_bp", "g4_count", "g4_per_100kb",
+    "telomere_bp", "boundary_status"
+]
+
+total = 0
+processed = 0
+
+with (dst/"g4_regions.tsv").open(
+    "w", newline=""
+) as rf, (dst/"g4_arms.tsv").open(
+    "w", newline=""
+) as af, (dst/"g4_candidates_on_assembly.bed").open(
+    "w"
+) as bf:
+
+    rw = csv.DictWriter(
+        rf, fieldnames=region_fields,
+        delimiter="\t", lineterminator="\n"
+    )
+    aw = csv.DictWriter(
+        af, fieldnames=arm_fields,
+        delimiter="\t", lineterminator="\n"
+    )
+
+    rw.writeheader()
+    aw.writeheader()
+
+    for ident, seq in fasta_records(
+        src/"subtelomeric_100kb.fa"
+    ):
+        m = metadata.pop(ident)
+        seq = seq.upper()
+
+        if len(seq) != int(m["length_bp"]):
+            raise ValueError("Sequence length mismatch")
+
+        _, hits, regions = scan_sequence(
+            seq,
+            window_size=WINDOW,
+            threshold=THRESHOLD
+        )
+
+        forward = m["query_strand_to_ref"] == "+"
+
+        for i, r in enumerate(regions, 1):
+            s, e = r.start, r.end
+
+            if forward:
+                a = int(m["query_start_0based"]) + s
+                b = int(m["query_start_0based"]) + e
+            else:
+                a = int(m["query_end_exclusive"]) - e
+                b = int(m["query_end_exclusive"]) - s
+
+            strand = "+" if r.score > 0 else (
+                "-" if r.score < 0 else "."
+            )
+
+            if not forward and strand != ".":
+                strand = "-" if strand == "+" else "+"
+
+            rw.writerow(dict(
+                sample_id=m["sample_id"],
+                fasta_id=ident,
+                ref_chrom=m["ref_chrom"],
+                arm=m["arm"],
+                query_contig=m["query_contig"],
+                assembly_start_0based=a,
+                assembly_end_exclusive=b,
+                subtel_start_0based=s,
+                subtel_end_exclusive=e,
+                strand_on_assembly=strand,
+                g4_score=r.score,
+                n_windows=r.n_windows,
+                sequence=r.sequence,
+                boundary_status=m["boundary_status"]
+            ))
+
+            bf.write(
+                f"{m['query_contig']}\t{a}\t{b}\t"
+                f"{ident}_G4_{i}\t0\t{strand}\n"
+            )
+
+        aw.writerow(dict(
+            sample_id=m["sample_id"],
+            ref_chrom=m["ref_chrom"],
+            arm=m["arm"],
+            length_bp=len(seq),
+            g4_count=len(regions),
+            g4_per_100kb=round(
+                len(regions) * 100000 / len(seq), 4
+            ),
+            telomere_bp=m["telomere_bp"],
+            boundary_status=m["boundary_status"]
+        ))
+
+        total += len(regions)
+        processed += 1
+
+if metadata:
+    raise RuntimeError(
+        f"Missing sequences for: {list(metadata)[:5]}"
+    )
+
+(dst/"parameters.json").write_text(
+    json.dumps({
+        "engine": "g4hunterpy3.core.scan_sequence",
+        "window": WINDOW,
+        "threshold": THRESHOLD,
+        "regions": total,
+        "subtelomeric_arms": processed,
+        "coordinate_system": "0-based half-open",
+        "boundary_status": "provisional"
+    }, indent=2) + "\n"
+)
+
+print(f"G4Hunter V2: {processed} arms, {total} G4s")
+PY
+
+echo OK > "$TMP/.done"
+mv "$TMP" "$DEST"
+trap - EXIT
+
+echo "G4Hunter V2 completed: $SAMPLE"

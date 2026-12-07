@@ -1,0 +1,68 @@
+[
+  {
+    "file": "18_align_to_chm13.pbs",
+    "absolute_paths": [
+      "/storage/brno2/home/tomasjuda/PV269_project/logs/analysis/"
+    ]
+  },
+  {
+    "file": "18_cohort_reference.pbs",
+    "absolute_paths": [
+      "/storage/brno2/home/tomasjuda/PV269_project/logs/analysis/"
+    ]
+  },
+  {
+    "file": "19_loci.pbs",
+    "absolute_paths": [
+      "/storage/brno2/home/tomasjuda/PV269_project/logs/analysis/"
+    ]
+  },
+  {
+    "file": "10_cleanup_compleasm.pbs",
+    "absolute_paths": [
+      "/storage/brno2/home/tomasjuda/PV269_project"
+    ]
+  },
+  {
+    "file": "18_cohort_reference_1.pbs",
+    "absolute_paths": [
+      "/storage/brno2/home/tomasjuda/PV269_project/logs/analysis/"
+    ]
+  },
+  {
+    "file": "19b_alleles.pbs",
+    "absolute_paths": [
+      "/storage/brno2/home/tomasjuda/PV269_project/logs/analysis/"
+    ]
+  },
+  {
+    "file": "20_plots.pbs",
+    "absolute_paths": [
+      "/storage/brno2/home/tomasjuda/PV269_project/logs/analysis/"
+    ]
+  },
+  {
+    "file": "21_chr16p_low.pbs",
+    "absolute_paths": [
+      "/storage/brno2/home/tomasjuda/PV269_project/logs/analysis/"
+    ]
+  },
+  {
+    "file": "18_lift_g4.pbs",
+    "absolute_paths": [
+      "/storage/brno2/home/tomasjuda/PV269_project/logs/analysis/"
+    ]
+  },
+  {
+    "file": "20_plots_extra.pbs",
+    "absolute_paths": [
+      "/storage/brno2/home/tomasjuda/PV269_project/logs/analysis/"
+    ]
+  },
+  {
+    "file": "17_overview.pbs",
+    "absolute_paths": [
+      "/storage/brno2/home/tomasjuda/PV269_project/logs/analysis/"
+    ]
+  }
+]

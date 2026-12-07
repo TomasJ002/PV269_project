@@ -1,0 +1,13 @@
+#!/bin/bash
+#PBS -N HPRC_V5_AGG
+#PBS -l select=1:ncpus=2:mem=16gb
+#PBS -l walltime=08:00:00
+#PBS -j oe
+
+set -Eeuo pipefail
+
+: "${PROJECT:?PROJECT environment variable required}"
+cd "$PROJECT"
+source "$PROJECT/.venv/bin/activate"
+
+python "$PROJECT/scripts/14_aggregate_v5.py"

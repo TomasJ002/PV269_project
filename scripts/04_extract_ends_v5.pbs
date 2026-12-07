@@ -1,0 +1,51 @@
+#!/bin/bash
+#PBS -N PV269_ENDS_V5
+#PBS -l select=1:ncpus=4:mem=24gb:scratch_local=45gb
+#PBS -l walltime=08:00:00
+#PBS -j oe
+
+set -Eeuo pipefail
+
+PROJECT="${PROJECT:-$HOME/PV269_project}"
+cd "$PROJECT"
+source .venv/bin/activate
+
+IDX="${PBS_ARRAY_INDEX:-${SAMPLE_INDEX:-2}}"
+
+LINE=$(awk -F '\t' -v n="$IDX" \
+    '$1==n {print;exit}' metadata/hprc_assemblies.tsv)
+
+[[ -n "$LINE" ]] || exit 1
+LINE="${LINE%$'\r'}"
+IFS=$'\t' read -r _ SAMPLE ASM <<< "$LINE"
+
+ASM="${ASM%$'\r'}"
+[[ -f "$ASM" ]] || exit 1
+
+BASE="$PROJECT/results/hprc_g4_steps/samples/$SAMPLE"
+PAF="$BASE/alignment/to_chm13.paf.gz"
+DEST="$BASE/ends_v5"
+
+[[ -s "$PAF" ]] || {
+    echo "Missing alignment: $PAF"
+    exit 1
+}
+[[ ! -e "$DEST" ]] || {
+    echo "V5 already exists: $DEST"
+    exit 1
+}
+
+TMP=$(mktemp -d "$BASE/.ends_v5.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT
+
+python scripts/extract_ends_v5.py \
+    "$ASM" "$PAF" "$TMP" "$SAMPLE"
+
+test -s "$TMP/extraction_coordinates.tsv"
+test -s "$TMP/candidate_ends_v5.tsv"
+
+echo OK > "$TMP/.done"
+mv "$TMP" "$DEST"
+trap - EXIT
+
+echo "ENDS V5 completed: $SAMPLE"
