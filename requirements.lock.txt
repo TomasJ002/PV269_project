@@ -1,0 +1,6 @@
+# Captured installed versions of named Python dependencies (not a full lockfile).
+# Verify package source and transitive dependencies separately.
+numpy==2.4.6
+pandas==3.1.0
+pysam==0.24.1
+g4hunterpy3==1.0.1+2.g2761aca
