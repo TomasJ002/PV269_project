@@ -40,6 +40,10 @@ W="$SCRATCHDIR"
 mkdir -p "$OUTPUT" "$W/targets" "$W/queries" "$W/paf"
 rm -f "$OUTPUT"/*.paf.gz "$OUTPUT"/reference*.tsv
 
+# Windows with telomeric repeat left at their telomere side are
+# not taken as a medoid (read below as REMNANT).
+python "$PROJECT/scripts/18_telomere_remnant.py"
+
 if [[ -n "$SAMPLE_LIST" ]]; then
     cat "$SAMPLE_LIST"
 else

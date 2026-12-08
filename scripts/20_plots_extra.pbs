@@ -1,7 +1,7 @@
 #!/bin/bash
 #PBS -N PV269_20_EXTRA
 #PBS -l select=1:ncpus=1:mem=16gb
-#PBS -l walltime=00:30:00
+#PBS -l walltime=01:00:00
 #PBS -j oe
 #PBS -W umask=002
 
@@ -13,3 +13,14 @@ source "$PROJECT/.venv/bin/activate"
 
 python "$PROJECT/scripts/20_plot_chr16p.py"
 python "$PROJECT/scripts/20_plot_extras.py"
+
+# Coverage of the CHM13 alignments per arm, for the log.
+python "$PROJECT/scripts/18_check_coverage.py"
+
+python "$PROJECT/scripts/17_plot_overview.py"
+python "$PROJECT/scripts/20_plot_chromomap.py"
+
+# Clusters first: the next two scripts read islands.tsv.
+python "$PROJECT/scripts/20_islands.py"
+python "$PROJECT/scripts/20_island_blocks.py"
+python "$PROJECT/scripts/20_variability_sources.py"

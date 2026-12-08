@@ -57,7 +57,6 @@ if run figures; then
     D=$(after "$J17" "$J19B")
     submit plots "" "$D" scripts/20_plots.pbs >/dev/null
     submit plots_extra "" "$D" scripts/20_plots_extra.pbs >/dev/null
-    submit plots_more "" "$D" scripts/20_plots_more.pbs >/dev/null
 fi
 
 run chr16p && submit chr16p_low "" "$(after "$J19B")" scripts/21_chr16p_low.pbs >/dev/null
