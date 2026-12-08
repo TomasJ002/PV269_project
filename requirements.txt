@@ -7,3 +7,4 @@ numpy
 pandas
 pysam
 g4hunterpy3
+matplotlib
