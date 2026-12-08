@@ -4,3 +4,4 @@ numpy==2.4.6
 pandas==3.1.0
 pysam==0.24.1
 g4hunterpy3==1.0.1+2.g2761aca
+matplotlib==3.11.2
