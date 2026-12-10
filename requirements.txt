@@ -1,6 +1,6 @@
 # Python dependencies for the HPRC R2 V5 workflow.
 # Minimum *named* packages only; exact validated versions must be captured
-# from the original .venv (see tools/export_from_perian.sh).
+# from the original .venv (see requirements.lock.txt).
 # HMMER/minimap2/samtools/seqkit/miniprot/Compleasm are CLI tools,
 # NOT guaranteed to be installed by pip from this list.
 numpy
